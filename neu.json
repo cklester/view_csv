@@ -1,0 +1,11 @@
+{
+    "name": "view_csv",
+    "about": "Shows a CSV file as a table in the terminal: sorted, filtered and added up",
+    "licence": "MIT",
+    "neuphoria": "1.0",
+    "packages": {
+        "github.com/cklester/ansi": "1.0.0",
+        "github.com/cklester/csv": "1.0.0",
+        "github.com/cklester/table": "1.0.0"
+    }
+}

@@ -1,0 +1,23 @@
+{
+    "format": 1,
+    "packages": {
+        "github.com/cklester/ansi": {
+            "name": "ansi",
+            "version": "1.0.0",
+            "commit": "1aa4daf436d79cbf352146fd301fd5c4dfa9a4ba",
+            "sha256": "56cd68a9b51481d4a6c993a9603f5bff2fb18c7a85aaedc6f4c5ecfa44487587"
+        },
+        "github.com/cklester/csv": {
+            "name": "csv",
+            "version": "1.0.0",
+            "commit": "bb6ceb7338513b31c1a321ab0723d54db60e9fe6",
+            "sha256": "074e8565d7abd90feb8f240f558058c0eb823b4509a7dcdfa9cce3cb5a9f2a96"
+        },
+        "github.com/cklester/table": {
+            "name": "table",
+            "version": "1.0.0",
+            "commit": "3c5611388c28ff39acb1ade042adb935a9019563",
+            "sha256": "494adc18da3c2fde5f9bc938fd089c092ec665067d5775f82130fe173997e912"
+        }
+    }
+}

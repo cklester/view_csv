@@ -1,0 +1,117 @@
+-- Run it with: neu tests/t_view_csv.neu (after neupkg install)
+include std/filesys.e
+include std/io.e
+include std/sequence.e
+include std/unittest.e
+
+sequence command = command_line()
+constant NEU = command[1], HERE = pathname(canonical_path(command[2])) & SLASH,
+	PROGRAM = HERE & ".." & SLASH & "view_csv.neu", SALES = HERE & ".." & SLASH & "sales.csv",
+	OUT = HERE & "t_view_csv.out", OTHER = HERE & "t_view_csv.csv",
+	BAT = HERE & "t_view_csv.bat"
+
+integer code = 0
+
+-- What view_csv writes, errors too
+function view(sequence words)
+	sequence line = `"` & join({NEU, "-batch", PROGRAM} & words, `" "`) & `" > "` & OUT & `" 2>&1`
+	ifdef WINDOWS then
+		-- cmd takes quotes away, but not in a .bat file
+		write_file(BAT, "@" & line & "\r\n")
+		line = `cmd /c "` & BAT & `"`
+	end ifdef
+	code = system_exec(line, 2)
+	object text = read_file(OUT, TEXT_MODE)
+	delete_file(OUT)
+	return text
+end function
+
+-- The fields of one column, without its name and the total
+function column(sequence text, integer c)
+	sequence result = {}
+	for line in split(text, '\n') do
+		sequence fields = split(line, '│')
+		if length(fields) > c + 1 then
+			result = append(result, trim_spaces(fields[c+1]))
+		end if
+	end for
+	return result[2..$]
+end function
+
+function trim_spaces(sequence s)
+	while length(s) and s[1] = ' ' do
+		s = s[2..$]
+	end while
+	while length(s) and s[$] = ' ' do
+		s = s[1..$-1]
+	end while
+	return s
+end function
+
+test_equal("a few columns",
+	"╭───────────┬──────────┬────────╮\n" &
+	"│ item      │ quantity │ amount │\n" &
+	"├───────────┼──────────┼────────┤\n" &
+	"│ teapot    │       -1 │ -24.50 │\n" &
+	"│ teapot    │        1 │  24.50 │\n" &
+	"│ black tea │        9 │  36.90 │\n" &
+	"│ green tea │       12 │  54.00 │\n" &
+	"│ coffee    │       10 │  76.00 │\n" &
+	"│ Total     │       31 │ 166.90 │\n" &
+	"╰───────────┴──────────┴────────╯\n" &
+	"5 of 10 rows\n",
+	view({SALES, "--where", "shop = lisbon", "--sort", "amount", "--total", "quantity,amount",
+		"--columns", "item,quantity,amount"}))
+test_equal("it worked", 0, code)
+sequence all = view({SALES})
+test_true("all rows", match("茶 (sencha)", all) and match("cups, set of 4", all) and match("\n10 rows\n", all))
+
+test_equal("numbers, not text", {"-1", "1", "2", "8", "9", "10", "12", "15", "20", ""},
+	column(view({SALES, "--sort", "quantity"}), 4))
+test_equal("reverse, with the empty one last", {"20", "15", "12", "10", "9", "8", "2", "1", "-1", ""},
+	column(view({SALES, "--sort", "Quantity", "--reverse"}), 4))
+test_equal("equal rows stay in order", {"2026-11-03", "2026-11-12"},
+	column(view({SALES, "--where", "item=coffee", "--sort", "item", "--reverse"}), 1))
+test_equal("reverse alone", {"2026-11-16"}, head(column(view({SALES, "--reverse"}), 1)))
+test_equal("two conditions", {"10", "12"},
+	column(view({SALES, "--where", "quantity>=10", "--where", "shop=Lisbon", "--sort", "quantity"}), 4))
+test_equal("less", {"1", "-1"}, column(view({SALES, "--where", "quantity<2"}), 4))
+test_equal("at most", {"1", "2", "-1"}, column(view({SALES, "--where", "quantity <= 2"}), 4))
+test_equal("more", {"20"}, column(view({SALES, "--where", "quantity>15"}), 4))
+test_equal("not", {"Kyoto", "Kyoto"},
+	column(view({SALES, "--where", "shop!=Lisbon", "--where", "shop!=Porto"}), 3))
+test_equal("has in it", 4, length(column(view({SALES, "--where", "item~TEA", "--where", "item!=teapot"}), 1)))
+test_equal("empty", {""}, column(view({SALES, "--where", "amount="}), 5))
+test_equal("no rows", {}, column(view({SALES, "--where", "shop=Rome"}), 1))
+
+write_file(OTHER, "a;b\n1;x,y\n2\n")
+test_equal("semicolons and a short row", {"x,y", ""}, column(view({OTHER}), 2))
+write_file(OTHER, "a\tb\n1\t2\n")
+test_equal("tabs", {"2"}, column(view({OTHER}), 2))
+test_equal("a separator", {"1    2"}, column(view({OTHER, "--separator", ","}), 1))
+write_file(OTHER, "\"a,b,c\";b\nlong text;2\n")
+test_equal("commas in quotes do not count", {"long…"}, column(view({OTHER, "--max", "5"}), 1))
+write_file(OTHER, "")
+view({OTHER})
+test_equal("an empty file", 1, code)
+delete_file(OTHER)
+
+procedure wrong(sequence name, sequence words, sequence message)
+	sequence text = view(words)
+	test_equal(name, {1, "view_csv: " & message & "\n"}, {code, text})
+end procedure
+wrong("no file", {"none.csv"}, "cannot read none.csv")
+wrong("no column", {SALES, "--sort", "price"},
+	`there is no column "price". The columns are: date, item, shop, quantity, amount`)
+wrong("no condition", {SALES, "--where", "shop"}, `"shop" is not a condition. One looks like this: amount>=10`)
+wrong("total of text", {SALES, "--total", "item"}, `item cannot be added up: "green tea" is not a number`)
+wrong("total of what is not shown", {SALES, "--columns", "item", "--total", "amount"},
+	"amount is added up, so --columns must have it too")
+wrong("option", {SALES, "--colour"}, "there is no option --colour. --help shows them all")
+wrong("option without a value", {SALES, "--sort"}, "--sort needs something after it. --help shows how")
+wrong("max", {SALES, "--max", "x"}, "--max needs a whole number")
+test_true("help", match("--where CONDITION", view({"--help"})))
+ifdef WINDOWS then
+	delete_file(BAT)
+end ifdef
+test_report()

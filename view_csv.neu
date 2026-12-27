@@ -1,0 +1,353 @@
+-- Shows a CSV file as a table in the terminal. See README.md.
+
+include std/convert.e
+include std/io.e
+include std/sequence.e
+include std/sort.e
+include std/text.e
+include ansi/ansi.e
+include csv/csv.e
+include table/table.e
+
+constant HELP = `
+view_csv shows a CSV file as a table.
+
+  neu view_csv.neu FILE [options]
+
+  --columns a,b       only these columns, in this order
+  --where CONDITION   only rows for which this is so. More than one: all must be so
+                      =  is        !=  is not     ~  has in it
+                      <  >  <=  >=  less, more, at most, at least
+  --sort a            sorts by a column: numbers first, then text, then empty fields
+  --reverse           sorts from high to low
+  --total a,b         adds up these columns
+  --max N             the most that a column can be wide; 0 is any width (40)
+  --separator S       what stands between fields, or "tab". Without this, view_csv
+                      looks at the first line for a comma, a semicolon or a tab
+
+  neu view_csv.neu sales.csv --where "shop=Lisbon" --sort amount --total amount
+`
+
+-- Two characters before one, or <= would be taken for <
+constant OPERATORS = {"!=", "<=", ">=", "=", "<", ">", "~"}
+
+procedure stop(sequence message)
+	puts(2, "view_csv: " & message & "\n")
+	abort(1)
+end procedure
+
+-- The number in a field, or "" if it is something else
+function number(sequence field)
+	field = trim(field)
+	integer digits = 0
+	for c in field do
+		if c >= '0' and c <= '9' then
+			digits += 1
+		elsif not find(c, "+-.") then
+			return ""
+		end if
+	end for
+	if digits = 0 then
+		return ""
+	end if
+	object n = to_number(field, -1)
+	if atom(n) then
+		return n
+	end if
+	return ""
+end function
+
+-- A row can be shorter than the first one
+function field_of(sequence row, integer column)
+	if column <= length(row) then
+		return row[column]
+	end if
+	return ""
+end function
+
+-- Which column has this name
+function column_of(sequence names, sequence name)
+	name = lower(trim(name))
+	for i, one in names do
+		if equal(lower(trim(one)), name) then
+			return i
+		end if
+	end for
+	stop($"there is no column \"{name}\". The columns are: " & join(names, ", "))
+	return 0
+end function
+
+function columns_of(sequence names, sequence list)
+	sequence result = {}
+	for name in split(list, ',') do
+		result &= column_of(names, name)
+	end for
+	return result
+end function
+
+-- What the first line has most of, outside quotes: commas, semicolons or tabs
+function guess_separator(sequence text)
+	sequence signs = ",;\t", counts = {0, 0, 0}
+	integer quoted = 0
+	for c in text do
+		if c = '"' then
+			quoted = not quoted
+		elsif c = '\n' and not quoted then
+			exit
+		elsif not quoted then
+			integer sign = find(c, signs)
+			if sign then
+				counts[sign] += 1
+			end if
+		end if
+	end for
+	integer best = 1
+	for i, count in counts do
+		if count > counts[best] then
+			best = i
+		end if
+	end for
+	return signs[best]
+end function
+
+-- "amount >= 10" as {column, operator, value}
+function condition(sequence names, sequence text)
+	for i = 1 to length(text) do
+		for operator in OPERATORS do
+			integer last = i + length(operator) - 1
+			if last <= length(text) and equal(text[i..last], operator) then
+				return {column_of(names, text[1..i-1]), operator, trim(text[last+1..$])}
+			end if
+		end for
+	end for
+	stop($"\"{text}\" is not a condition. One looks like this: amount>=10")
+	return {}
+end function
+
+-- Compares numbers as numbers, and other fields as text
+function holds(sequence field, sequence operator, sequence value)
+	object a = number(field), b = number(value)
+	if sequence(a) or sequence(b) then
+		a = lower(trim(field))
+		b = lower(value)
+	end if
+	switch operator do
+		case "=" then
+			return equal(a, b)
+		case "!=" then
+			return not equal(a, b)
+		case "~" then
+			return length(value) = 0 or match(lower(value), lower(field)) != 0
+	end switch
+	-- an empty field is not less than anything
+	if length(trim(field)) = 0 or sequence(a) != sequence(b) then
+		return 0
+	end if
+	integer order = compare(a, b)
+	switch operator do
+		case "<" then
+			return order < 0
+		case ">" then
+			return order > 0
+		case "<=" then
+			return order <= 0
+		case ">=" then
+			return order >= 0
+	end switch
+	return 0
+end function
+
+-- Rows that are equal stay in their order. Empty fields are last, also in reverse.
+function sorted(sequence rows, integer column, integer reversed)
+	sequence keys = {}, empty = {}
+	for i, row in rows do
+		sequence field = trim(field_of(row, column))
+		object n = number(field)
+		if length(field) = 0 then
+			empty = append(empty, row)
+		else
+			integer place = i
+			if reversed then
+				place = -i
+			end if
+			if atom(n) then
+				keys = append(keys, {0, n, place})
+			else
+				keys = append(keys, {1, lower(field), place})
+			end if
+		end if
+	end for
+	keys = sort(keys)
+	if reversed then
+		keys = reverse(keys)
+	end if
+	sequence result = {}
+	for key in keys do
+		integer place = key[3]
+		if place < 0 then
+			place = -place
+		end if
+		result = append(result, rows[place])
+	end for
+	return result & empty
+end function
+
+-- The sum of a column, with as many decimals as its numbers have
+function total(sequence rows, integer column, sequence name)
+	atom sum = 0
+	integer decimals = 0
+	for row in rows do
+		sequence field = trim(field_of(row, column))
+		if length(field) then
+			object n = number(field)
+			if sequence(n) then
+				stop($"{name} cannot be added up: \"{field}\" is not a number")
+			end if
+			sum += n
+			integer point = find('.', field)
+			if point and length(field) - point > decimals then
+				decimals = length(field) - point
+			end if
+		end if
+	end for
+	return sprintf(sprintf("%%.%df", decimals), sum)
+end function
+
+-- Only these columns. Numbers below zero are red.
+function chosen(sequence row, sequence columns)
+	sequence result = {}
+	for column in columns do
+		sequence field = field_of(row, column)
+		object n = number(field)
+		if atom(n) and n < 0 then
+			field = ansi:red(field)
+		end if
+		result = append(result, field)
+	end for
+	return result
+end function
+
+procedure main(sequence words)
+	sequence name = "", columns = "", conditions = {}, sort_by = "", totals = "", sep = "", most = "40"
+	integer reversed = 0, i = 1
+	while i <= length(words) do
+		sequence word = words[i]
+		if find(word, {"--help", "-h"}) then
+			puts(1, HELP)
+			return
+		elsif equal(word, "--reverse") then
+			reversed = 1
+		elsif length(word) > 1 and word[1] = '-' then
+			if not find(word, {"--columns", "--where", "--sort", "--total", "--max", "--separator"}) then
+				stop($"there is no option {word}. --help shows them all")
+			elsif i = length(words) then
+				stop($"{word} needs something after it. --help shows how")
+			end if
+			i += 1
+			sequence value = words[i]
+			switch word do
+				case "--columns" then
+					columns = value
+				case "--where" then
+					conditions = append(conditions, value)
+				case "--sort" then
+					sort_by = value
+				case "--total" then
+					totals = value
+				case "--max" then
+					most = value
+				case "--separator" then
+					sep = value
+			end switch
+		elsif length(name) then
+			stop("one file at a time, please")
+		else
+			name = word
+		end if
+		i += 1
+	end while
+	if length(name) = 0 then
+		puts(1, HELP)
+		return
+	end if
+	object widest = number(most)
+	if not integer(widest) or widest < 0 then
+		stop("--max needs a whole number")
+	end if
+	if equal(sep, "tab") then
+		sep = "\t"
+	elsif length(sep) > 1 then
+		stop("--separator needs one character, or tab")
+	end if
+
+	object text = read_file(name, TEXT_MODE)
+	if atom(text) then
+		stop($"cannot read {name}")
+	end if
+	if length(sep) = 0 then
+		sep = {guess_separator(text)}
+	end if
+	sequence rows = csv:parse(text, sep[1])
+	if length(rows) = 0 then
+		stop($"{name} is empty")
+	end if
+	sequence names = rows[1]
+	rows = rows[2..$]
+	integer all = length(rows)
+
+	for one in conditions do
+		sequence c = condition(names, one), kept = {}
+		for row in rows do
+			if holds(field_of(row, c[1]), c[2], c[3]) then
+				kept = append(kept, row)
+			end if
+		end for
+		rows = kept
+	end for
+	if length(sort_by) then
+		rows = sorted(rows, column_of(names, sort_by), reversed)
+	elsif reversed then
+		rows = reverse(rows)
+	end if
+
+	sequence shown = {}
+	if length(columns) then
+		shown = columns_of(names, columns)
+	else
+		for c = 1 to length(names) do
+			shown &= c
+		end for
+	end if
+	sequence result = {chosen(names, shown)}
+	for row in rows do
+		result = append(result, chosen(row, shown))
+	end for
+	if length(totals) then
+		sequence add = columns_of(names, totals), last = {}
+		for column in add do
+			if not find(column, shown) then
+				stop($"{names[column]} is added up, so --columns must have it too")
+			end if
+		end for
+		for c, column in shown do
+			if find(column, add) then
+				last = append(last, ansi:bold(total(rows, column, names[column])))
+			elsif c = 1 then
+				last = append(last, ansi:bold("Total"))
+			else
+				last = append(last, "")
+			end if
+		end for
+		result = append(result, last)
+	end if
+	table:show(result, {"border" => "round", "max" => widest, "styles" => {"cyan"}})
+
+	sequence count = $"{length(rows)} rows"
+	if length(rows) != all then
+		count = $"{length(rows)} of {all} rows"
+	end if
+	puts(1, ansi:gray(count) & "\n")
+end procedure
+
+sequence words = command_line()
+main(words[3..$])

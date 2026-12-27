@@ -1,0 +1,11 @@
+date,item,shop,quantity,amount
+2026-11-02,green tea,Lisbon,12,54.00
+2026-11-03,coffee,Porto,8,60.80
+2026-11-03,teapot,Lisbon,1,24.50
+2026-11-05,茶 (sencha),Kyoto,20,130.00
+2026-11-06,"cups, set of 4",Porto,2,38.00
+2026-11-09,teapot,Lisbon,-1,-24.50
+2026-11-10,black tea,Kyoto,15,61.50
+2026-11-12,coffee,Lisbon,10,76.00
+2026-11-13,green tea,Porto,,
+2026-11-16,black tea,Lisbon,9,36.90
